@@ -1,0 +1,904 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Lobby?</title>
+  <style>
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+      -webkit-user-select: none;
+      -moz-user-select: none;
+      -ms-user-select: none;
+      -webkit-touch-callout: none;
+      user-select: none;
+    }
+    html, body {
+      overflow: hidden;
+      background: #020408;
+      width: 100vw;
+      height: 100vh;
+      cursor: crosshair;
+    }
+    #canvas-container {
+      position: fixed;
+      inset: 0;
+      width: 100vw;
+      height: 100vh;
+    }
+    #vignette {
+      position: fixed;
+      inset: 0;
+      z-index: 10;
+      pointer-events: none;
+      background: radial-gradient(circle at center, rgba(0, 0, 0, 0.08) 36%, rgba(0, 1, 3, 0.88) 100%);
+    }
+    #door-prompt {
+      position: fixed;
+      bottom: 8.5vh;
+      left: 50%;
+      transform: translateX(-50%);
+      z-index: 25;
+      display: none;
+      align-items: center;
+      gap: 12px;
+      background: rgba(5, 8, 13, 0.92);
+      border: 1px solid rgba(100, 116, 139, 0.55);
+      box-shadow: 0 0 28px rgba(0, 0, 0, 0.85);
+      padding: 12px 24px;
+      border-radius: 999px;
+      font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+      font-size: 14px;
+      font-weight: 600;
+      letter-spacing: 0.08em;
+      color: #cbd5e1;
+      cursor: pointer;
+    }
+    #door-prompt span.badge {
+      background: #1e293b;
+      color: #e2e8f0;
+      padding: 4px 10px;
+      border-radius: 999px;
+      font-size: 12px;
+      letter-spacing: 0.1em;
+    }
+    #fade-overlay {
+      position: fixed;
+      inset: 0;
+      z-index: 60;
+      background: #000000;
+      opacity: 1;
+      pointer-events: none;
+      transition: opacity 1.9s cubic-bezier(0.25, 0.8, 0.25, 1);
+    }
+    #fade-overlay.revealed {
+      opacity: 0;
+    }
+    #fade-overlay.exiting {
+      opacity: 1;
+      pointer-events: auto;
+      transition: opacity 0.85s ease;
+    }
+  </style>
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "https://unpkg.com/three@0.169.0/build/three.module.js",
+        "three/addons/": "https://unpkg.com/three@0.169.0/examples/jsm/"
+      }
+    }
+  </script>
+</head>
+<body oncontextmenu="return false;" oncopy="return false;" oncut="return false;" ondragstart="return false;" onselectstart="return false;">
+  <div id="canvas-container"></div>
+  <div id="vignette"></div>
+
+  <button id="door-prompt" type="button">
+    <span class="badge">E / CLIC</span>
+    <span>ABRIR PUERTA</span>
+  </button>
+
+  <div id="fade-overlay"></div>
+
+  <script>
+    (function () {
+      const fadeEl = document.getElementById('fade-overlay');
+      function revealScene() {
+        if (!fadeEl || fadeEl.classList.contains('exiting')) return;
+        requestAnimationFrame(() => {
+          fadeEl.classList.add('revealed');
+        });
+      }
+      if (document.readyState === 'complete') {
+        setTimeout(revealScene, 280);
+      } else {
+        window.addEventListener('load', () => setTimeout(revealScene, 280), { once: true });
+        setTimeout(revealScene, 900);
+      }
+    })();
+  </script>
+
+  <script type="module">
+    import * as THREE from 'three';
+
+    const DESTINO_URL = "siguiente.html";
+    const ABRIR_EN_NUEVA_PESTANA = false;
+
+    const blockEvent = (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      return false;
+    };
+    ['contextmenu', 'copy', 'cut', 'paste', 'selectstart', 'dragstart'].forEach((ev) => {
+      document.addEventListener(ev, blockEvent, { capture: true });
+      window.addEventListener(ev, blockEvent, { capture: true });
+    });
+
+    let audioCtx = null;
+    let stepTimer = 0;
+    let dripTimer = 2.8;
+    let creakTimer = 8.5;
+
+    function initAmbienceAudio() {
+      if (audioCtx) {
+        if (audioCtx.state === 'suspended') {
+          audioCtx.resume().catch(() => {});
+        }
+        return;
+      }
+      const AudioContextClass = window.AudioContext || window.webkitAudioContext;
+      if (!AudioContextClass) return;
+
+      audioCtx = new AudioContextClass();
+
+      const bufferSize = audioCtx.sampleRate * 4;
+      const noiseBuffer = audioCtx.createBuffer(1, bufferSize, audioCtx.sampleRate);
+      const data = noiseBuffer.getChannelData(0);
+      let last = 0;
+      for (let i = 0; i < bufferSize; i++) {
+        const w = Math.random() * 2 - 1;
+        last = (last + 0.04 * w) / 1.04;
+        data[i] = last * 3.0;
+      }
+
+      const noiseSrc = audioCtx.createBufferSource();
+      noiseSrc.buffer = noiseBuffer;
+      noiseSrc.loop = true;
+
+      const lowFilter = audioCtx.createBiquadFilter();
+      lowFilter.type = 'lowpass';
+      lowFilter.frequency.value = 260;
+
+      const roomGain = audioCtx.createGain();
+      roomGain.gain.value = 0.22;
+
+      noiseSrc.connect(lowFilter);
+      lowFilter.connect(roomGain);
+      roomGain.connect(audioCtx.destination);
+      noiseSrc.start(0);
+
+      const humOsc = audioCtx.createOscillator();
+      humOsc.type = 'sawtooth';
+      humOsc.frequency.value = 52;
+
+      const humFilter = audioCtx.createBiquadFilter();
+      humFilter.type = 'lowpass';
+      humFilter.frequency.value = 115;
+
+      const humGain = audioCtx.createGain();
+      humGain.gain.value = 0.045;
+
+      humOsc.connect(humFilter);
+      humFilter.connect(humGain);
+      humGain.connect(audioCtx.destination);
+      humOsc.start(0);
+    }
+
+    function playDripSound() {
+      if (!audioCtx || audioCtx.state !== 'running') return;
+      const now = audioCtx.currentTime;
+      const osc = audioCtx.createOscillator();
+      const gain = audioCtx.createGain();
+      osc.type = 'sine';
+      const baseFreq = 950 + Math.random() * 550;
+      osc.frequency.setValueAtTime(baseFreq, now);
+      osc.frequency.exponentialRampToValueAtTime(baseFreq * 2.1, now + 0.065);
+
+      gain.gain.setValueAtTime(0.001, now);
+      gain.gain.linearRampToValueAtTime(0.07, now + 0.008);
+      gain.gain.exponentialRampToValueAtTime(0.0008, now + 0.09);
+
+      osc.connect(gain);
+      gain.connect(audioCtx.destination);
+      osc.start(now);
+      osc.stop(now + 0.1);
+    }
+
+    function playMetalCreakSound() {
+      if (!audioCtx || audioCtx.state !== 'running') return;
+      const now = audioCtx.currentTime;
+      const dur = 0.95;
+
+      const osc = audioCtx.createOscillator();
+      osc.type = 'sawtooth';
+      const startF = 68 + Math.random() * 24;
+      osc.frequency.setValueAtTime(startF, now);
+      osc.frequency.linearRampToValueAtTime(startF * 0.76, now + dur * 0.55);
+      osc.frequency.linearRampToValueAtTime(startF * 0.92, now + dur);
+
+      const filter = audioCtx.createBiquadFilter();
+      filter.type = 'bandpass';
+      filter.frequency.value = 340;
+      filter.Q.value = 5.5;
+
+      const gain = audioCtx.createGain();
+      gain.gain.setValueAtTime(0.001, now);
+      gain.gain.linearRampToValueAtTime(0.065, now + 0.18);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + dur);
+
+      osc.connect(filter);
+      filter.connect(gain);
+      gain.connect(audioCtx.destination);
+      osc.start(now);
+      osc.stop(now + dur + 0.05);
+    }
+
+    function playFootstepSound() {
+      initAmbienceAudio();
+      if (!audioCtx) return;
+      if (audioCtx.state === 'suspended') {
+        audioCtx.resume().catch(() => {});
+      }
+      if (audioCtx.state !== 'running') return;
+
+      const now = audioCtx.currentTime;
+
+      const osc = audioCtx.createOscillator();
+      const gain = audioCtx.createGain();
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(102 + Math.random() * 24, now);
+      osc.frequency.exponentialRampToValueAtTime(34, now + 0.12);
+
+      gain.gain.setValueAtTime(0.26, now);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.13);
+
+      osc.connect(gain);
+      gain.connect(audioCtx.destination);
+      osc.start(now);
+      osc.stop(now + 0.14);
+
+      const gritBuf = audioCtx.createBuffer(1, Math.floor(audioCtx.sampleRate * 0.09), audioCtx.sampleRate);
+      const gData = gritBuf.getChannelData(0);
+      for (let i = 0; i < gData.length; i++) {
+        gData[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / gData.length, 2.0);
+      }
+      const noise = audioCtx.createBufferSource();
+      noise.buffer = gritBuf;
+
+      const bp = audioCtx.createBiquadFilter();
+      bp.type = 'bandpass';
+      bp.frequency.value = 1150 + Math.random() * 450;
+      bp.Q.value = 1.4;
+
+      const nGain = audioCtx.createGain();
+      nGain.gain.setValueAtTime(0.15, now);
+      nGain.gain.exponentialRampToValueAtTime(0.001, now + 0.09);
+
+      noise.connect(bp);
+      bp.connect(nGain);
+      nGain.connect(audioCtx.destination);
+      noise.start(now);
+    }
+
+    function playJumpSound() {
+      initAmbienceAudio();
+      if (!audioCtx) return;
+      if (audioCtx.state === 'suspended') {
+        audioCtx.resume().catch(() => {});
+      }
+      if (audioCtx.state !== 'running') return;
+
+      const now = audioCtx.currentTime;
+      const osc = audioCtx.createOscillator();
+      const gain = audioCtx.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(125, now);
+      osc.frequency.exponentialRampToValueAtTime(220, now + 0.14);
+
+      gain.gain.setValueAtTime(0.15, now);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.15);
+
+      osc.connect(gain);
+      gain.connect(audioCtx.destination);
+      osc.start(now);
+      osc.stop(now + 0.16);
+    }
+
+    window.addEventListener('load', () => {
+      initAmbienceAudio();
+    });
+    ['pointerdown', 'pointermove', 'keydown'].forEach((evt) => {
+      window.addEventListener(evt, () => {
+        initAmbienceAudio();
+      });
+    });
+
+    const container = document.getElementById('canvas-container');
+    const scene = new THREE.Scene();
+
+    const fogColor = new THREE.Color(0x03060c);
+    scene.background = fogColor;
+    scene.fog = new THREE.FogExp2(0x03060c, 0.048);
+
+    const eyeHeight = 2.25;
+    const camera = new THREE.PerspectiveCamera(
+      56,
+      window.innerWidth / window.innerHeight,
+      0.1,
+      140
+    );
+    camera.position.set(0, eyeHeight, 24);
+
+    const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
+    renderer.setSize(window.innerWidth, window.innerHeight);
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    renderer.shadowMap.enabled = true;
+    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    renderer.toneMappingExposure = 0.92;
+    container.appendChild(renderer.domElement);
+
+    const hemiLight = new THREE.HemisphereLight(0x1e334d, 0x040609, 0.42);
+    scene.add(hemiLight);
+
+    const flickerLight1 = new THREE.PointLight(0x5c7c99, 6.5, 16, 1.8);
+    flickerLight1.position.set(0, 4.6, 14);
+    scene.add(flickerLight1);
+
+    const flickerLight2 = new THREE.PointLight(0x3b5978, 5.2, 16, 1.9);
+    flickerLight2.position.set(0, 4.6, -2);
+    scene.add(flickerLight2);
+
+    const flickerLight3 = new THREE.PointLight(0x2b3d54, 4.4, 15, 2.0);
+    flickerLight3.position.set(0, 4.6, -18);
+    scene.add(flickerLight3);
+
+    const playerFlashLight = new THREE.SpotLight(0x94a3b8, 9.5, 22, Math.PI / 5.2, 0.65, 1.5);
+    playerFlashLight.position.copy(camera.position);
+    scene.add(playerFlashLight);
+    scene.add(playerFlashLight.target);
+
+    function createConcreteTexture() {
+      const canvas = document.createElement('canvas');
+      canvas.width = 512;
+      canvas.height = 512;
+      const ctx = canvas.getContext('2d');
+
+      ctx.fillStyle = '#181d24';
+      ctx.fillRect(0, 0, 512, 512);
+
+      for (let i = 0; i < 16000; i++) {
+        const x = Math.random() * 512;
+        const y = Math.random() * 512;
+        const v = 14 + Math.floor(Math.random() * 26);
+        ctx.fillStyle = `rgb(${v},${v + 2},${v + 5})`;
+        ctx.fillRect(x, y, 2, 2);
+      }
+
+      for (let i = 0; i < 18; i++) {
+        const x = Math.random() * 512;
+        const y = Math.random() * 512;
+        const r = 20 + Math.random() * 65;
+        const grad = ctx.createRadialGradient(x, y, 2, x, y, r);
+        grad.addColorStop(0, 'rgba(6, 9, 14, 0.45)');
+        grad.addColorStop(1, 'rgba(24, 29, 36, 0)');
+        ctx.fillStyle = grad;
+        ctx.beginPath();
+        ctx.arc(x, y, r, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      ctx.strokeStyle = 'rgba(8, 10, 14, 0.65)';
+      ctx.lineWidth = 2;
+      for (let i = 0; i < 10; i++) {
+        let cx = Math.random() * 512;
+        let cy = Math.random() * 512;
+        ctx.beginPath();
+        ctx.moveTo(cx, cy);
+        for (let s = 0; s < 5; s++) {
+          cx += (Math.random() - 0.5) * 50;
+          cy += (Math.random() - 0.5) * 50;
+          ctx.lineTo(cx, cy);
+        }
+        ctx.stroke();
+      }
+
+      const tex = new THREE.CanvasTexture(canvas);
+      tex.wrapS = THREE.RepeatWrapping;
+      tex.wrapT = THREE.RepeatWrapping;
+      tex.repeat.set(3, 14);
+      tex.colorSpace = THREE.SRGBColorSpace;
+      return tex;
+    }
+
+    const floorTex = createConcreteTexture();
+    const floorMat = new THREE.MeshStandardMaterial({
+      map: floorTex,
+      roughness: 0.42,
+      metalness: 0.35
+    });
+
+    const wallMat = new THREE.MeshStandardMaterial({
+      color: 0x1c222b,
+      roughness: 0.86,
+      metalness: 0.25
+    });
+
+    const rustedMetalMat = new THREE.MeshStandardMaterial({
+      color: 0x2c1d16,
+      roughness: 0.88,
+      metalness: 0.55
+    });
+
+    const darkSteelMat = new THREE.MeshStandardMaterial({
+      color: 0x0e131a,
+      roughness: 0.55,
+      metalness: 0.78
+    });
+
+    const corridorLength = 56;
+    const corridorWidth = 7.4;
+    const corridorHeight = 5.4;
+    const centerZ = 0;
+
+    const floor = new THREE.Mesh(
+      new THREE.PlaneGeometry(corridorWidth + 16, corridorLength + 12),
+      floorMat
+    );
+    floor.rotation.x = -Math.PI / 2;
+    floor.position.set(0, 0, centerZ);
+    floor.receiveShadow = true;
+    scene.add(floor);
+
+    const ceiling = new THREE.Mesh(
+      new THREE.PlaneGeometry(corridorWidth + 16, corridorLength + 12),
+      darkSteelMat
+    );
+    ceiling.rotation.x = Math.PI / 2;
+    ceiling.position.set(0, corridorHeight, centerZ);
+    scene.add(ceiling);
+
+    // Pared izquierda con abertura hacia la recepción destruida (z entre 6 y 18)
+    const leftWallBack = new THREE.Mesh(new THREE.BoxGeometry(0.6, corridorHeight, 20), wallMat);
+    leftWallBack.position.set(-corridorWidth / 2, corridorHeight / 2, 18);
+    leftWallBack.castShadow = true;
+    leftWallBack.receiveShadow = true;
+    scene.add(leftWallBack);
+
+    const leftWallFront = new THREE.Mesh(new THREE.BoxGeometry(0.6, corridorHeight, 36), wallMat);
+    leftWallFront.position.set(-corridorWidth / 2, corridorHeight / 2, -10);
+    leftWallFront.castShadow = true;
+    leftWallFront.receiveShadow = true;
+    scene.add(leftWallFront);
+
+    // Pared derecha continua
+    const rightWall = new THREE.Mesh(new THREE.BoxGeometry(0.6, corridorHeight, corridorLength), wallMat);
+    rightWall.position.set(corridorWidth / 2, corridorHeight / 2, centerZ);
+    rightWall.castShadow = true;
+    rightWall.receiveShadow = true;
+    scene.add(rightWall);
+
+    // Pared trasera
+    const backWall = new THREE.Mesh(new THREE.BoxGeometry(corridorWidth + 1, corridorHeight, 0.6), wallMat);
+    backWall.position.set(0, corridorHeight / 2, 28);
+    scene.add(backWall);
+
+    // Pared frontal con la puerta oscura al final del pasillo (z = -28)
+    const frontWallLeft = new THREE.Mesh(new THREE.BoxGeometry(2.4, corridorHeight, 0.6), wallMat);
+    frontWallLeft.position.set(-2.5, corridorHeight / 2, -28);
+    scene.add(frontWallLeft);
+
+    const frontWallRight = new THREE.Mesh(new THREE.BoxGeometry(2.4, corridorHeight, 0.6), wallMat);
+    frontWallRight.position.set(2.5, corridorHeight / 2, -28);
+    scene.add(frontWallRight);
+
+    const frontWallTop = new THREE.Mesh(new THREE.BoxGeometry(2.8, 1.5, 0.6), wallMat);
+    frontWallTop.position.set(0, corridorHeight - 0.75, -28);
+    scene.add(frontWallTop);
+
+    // Puerta oscura (sin luz blanca, tono sombrío y metálico oscuro)
+    const darkDoorGroup = new THREE.Group();
+    darkDoorGroup.position.set(0, 0, -27.95);
+    scene.add(darkDoorGroup);
+
+    const darkDoorFrame = new THREE.Mesh(
+      new THREE.BoxGeometry(2.85, 3.95, 0.36),
+      new THREE.MeshStandardMaterial({ color: 0x07090d, roughness: 0.75, metalness: 0.65 })
+    );
+    darkDoorFrame.position.y = 1.97;
+    darkDoorGroup.add(darkDoorFrame);
+
+    const darkDoorMesh = new THREE.Mesh(
+      new THREE.BoxGeometry(2.45, 3.72, 0.18),
+      new THREE.MeshStandardMaterial({
+        color: 0x090c11,
+        emissive: 0x020305,
+        emissiveIntensity: 0.15,
+        roughness: 0.82,
+        metalness: 0.45
+      })
+    );
+    darkDoorMesh.position.set(0, 1.88, 0.12);
+    darkDoorMesh.name = 'PUERTA_OSCURA';
+    darkDoorGroup.add(darkDoorMesh);
+
+    const doorHandle = new THREE.Mesh(
+      new THREE.BoxGeometry(0.14, 0.42, 0.14),
+      new THREE.MeshStandardMaterial({ color: 0x1a1e24, roughness: 0.6, metalness: 0.8 })
+    );
+    doorHandle.position.set(0.95, 1.55, 0.24);
+    darkDoorGroup.add(doorHandle);
+
+    // Recepción destruida a la izquierda (x entre -14 y -3.7, z entre 6 y 18), bloqueada por escombros y mostrador roto
+    const recBackWall = new THREE.Mesh(new THREE.BoxGeometry(10.5, corridorHeight, 0.5), wallMat);
+    recBackWall.position.set(-8.8, corridorHeight / 2, 18.2);
+    scene.add(recBackWall);
+
+    const recSideWall = new THREE.Mesh(new THREE.BoxGeometry(0.5, corridorHeight, 12.5), wallMat);
+    recSideWall.position.set(-14.0, corridorHeight / 2, 12.0);
+    scene.add(recSideWall);
+
+    const recFrontWall = new THREE.Mesh(new THREE.BoxGeometry(10.5, corridorHeight, 0.5), wallMat);
+    recFrontWall.position.set(-8.8, corridorHeight / 2, 5.8);
+    scene.add(recFrontWall);
+
+    // Mostrador de recepción caído y destruido bloqueando el acceso
+    const brokenDesk = new THREE.Mesh(
+      new THREE.BoxGeometry(4.4, 0.95, 1.15),
+      new THREE.MeshStandardMaterial({ color: 0x261d17, roughness: 0.9 })
+    );
+    brokenDesk.position.set(-4.6, 0.42, 11.8);
+    brokenDesk.rotation.set(0.18, 0.42, -0.26);
+    brokenDesk.castShadow = true;
+    brokenDesk.receiveShadow = true;
+    scene.add(brokenDesk);
+
+    // Escombros, vigas caídas y restos que impiden pasar a la recepción
+    const debrisMat = new THREE.MeshStandardMaterial({ color: 0x222730, roughness: 0.95 });
+    const debrisCoords = [
+      [-4.2, 0.35, 9.5, 1.3, 0.7, 1.1, 0.5],
+      [-4.8, 0.45, 14.2, 1.5, 0.9, 1.2, -0.4],
+      [-5.6, 0.28, 10.6, 1.1, 0.55, 0.9, 0.8],
+      [-6.8, 0.65, 12.4, 1.8, 1.2, 1.4, -0.2],
+      [-8.5, 0.5, 10.0, 2.2, 0.85, 1.1, 0.35],
+      [-9.8, 0.75, 14.8, 1.6, 1.4, 1.5, -0.6],
+      [-11.5, 0.4, 11.5, 2.0, 0.8, 1.3, 0.15]
+    ];
+    debrisCoords.forEach(([dx, dy, dz, sx, sy, sz, ry]) => {
+      const chunk = new THREE.Mesh(new THREE.DodecahedronGeometry(0.65, 0), debrisMat);
+      chunk.scale.set(sx, sy, sz);
+      chunk.position.set(dx, dy, dz);
+      chunk.rotation.set(Math.random() * 0.6, ry, Math.random() * 0.5);
+      chunk.castShadow = true;
+      chunk.receiveShadow = true;
+      scene.add(chunk);
+    });
+
+    // Viga metálica caída atravesando la entrada de la recepción
+    const fallenBeam = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.38, 4.6), rustedMetalMat);
+    fallenBeam.position.set(-4.1, 0.75, 11.5);
+    fallenBeam.rotation.set(0.32, 0.15, -0.58);
+    fallenBeam.castShadow = true;
+    scene.add(fallenBeam);
+
+    // Tuberías industriales, pilares y lámparas rotas a lo largo del pasillo
+    for (let z = 22; z >= -24; z -= 8) {
+      const rib = new THREE.Mesh(new THREE.BoxGeometry(corridorWidth + 0.4, 0.38, 0.42), darkSteelMat);
+      rib.position.set(0, corridorHeight - 0.19, z);
+      scene.add(rib);
+
+      const postL = new THREE.Mesh(new THREE.BoxGeometry(0.36, corridorHeight, 0.36), darkSteelMat);
+      postL.position.set(-corridorWidth / 2 + 0.35, corridorHeight / 2, z);
+      scene.add(postL);
+
+      const postR = new THREE.Mesh(new THREE.BoxGeometry(0.36, corridorHeight, 0.36), darkSteelMat);
+      postR.position.set(corridorWidth / 2 - 0.35, corridorHeight / 2, z);
+      scene.add(postR);
+
+      const fixture = new THREE.Mesh(
+        new THREE.BoxGeometry(1.5, 0.16, 0.38),
+        new THREE.MeshStandardMaterial({
+          color: 0x1e293b,
+          emissive: z === 14 || z === -2 || z === -18 ? 0x38bdf8 : 0x000000,
+          emissiveIntensity: z === 14 ? 0.45 : z === -2 ? 0.25 : 0.12,
+          roughness: 0.4,
+          metalness: 0.8
+        })
+      );
+      fixture.position.set(0, corridorHeight - 0.42, z);
+      if (z === -18) fixture.rotation.z = 0.24;
+      scene.add(fixture);
+    }
+
+    // Tubería oxidada a lo largo del techo derecho
+    const pipe = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.18, 0.18, corridorLength, 12),
+      rustedMetalMat
+    );
+    pipe.rotation.x = Math.PI / 2;
+    pipe.position.set(corridorWidth / 2 - 0.65, corridorHeight - 0.75, centerZ);
+    scene.add(pipe);
+
+    // Cajas y barriles abandonados en el pasillo
+    const crateMat = new THREE.MeshStandardMaterial({ color: 0x2b221b, roughness: 0.92 });
+    const barrelMat = new THREE.MeshStandardMaterial({ color: 0x162433, roughness: 0.72, metalness: 0.5 });
+
+    const crate1 = new THREE.Mesh(new THREE.BoxGeometry(1.1, 1.1, 1.1), crateMat);
+    crate1.position.set(2.5, 0.55, 8.5);
+    crate1.rotation.y = 0.32;
+    crate1.castShadow = true;
+    crate1.receiveShadow = true;
+    scene.add(crate1);
+
+    const crate2 = new THREE.Mesh(new THREE.BoxGeometry(0.85, 0.85, 0.85), crateMat);
+    crate2.position.set(2.85, 0.425, 7.3);
+    crate2.rotation.y = -0.25;
+    crate2.castShadow = true;
+    scene.add(crate2);
+
+    const barrel1 = new THREE.Mesh(new THREE.CylinderGeometry(0.38, 0.38, 1.05, 12), barrelMat);
+    barrel1.position.set(-2.6, 0.525, -9.0);
+    barrel1.castShadow = true;
+    scene.add(barrel1);
+
+    const barrel2 = new THREE.Mesh(new THREE.CylinderGeometry(0.38, 0.38, 1.05, 12), barrelMat);
+    barrel2.rotation.z = Math.PI / 2.1;
+    barrel2.position.set(2.4, 0.38, -16.5);
+    barrel2.castShadow = true;
+    scene.add(barrel2);
+
+    // Partículas de polvo / esporas flotando en la oscuridad
+    const dustCount = 1400;
+    const dustPositions = new Float32Array(dustCount * 3);
+    for (let i = 0; i < dustCount; i++) {
+      dustPositions[i * 3] = (Math.random() - 0.5) * 16;
+      dustPositions[i * 3 + 1] = 0.2 + Math.random() * corridorHeight;
+      dustPositions[i * 3 + 2] = (Math.random() - 0.5) * 64;
+    }
+    const dustGeo = new THREE.BufferGeometry();
+    dustGeo.setAttribute('position', new THREE.BufferAttribute(dustPositions, 3));
+    const dustMat = new THREE.PointsMaterial({
+      color: 0x64748b,
+      size: 0.065,
+      transparent: true,
+      opacity: 0.36
+    });
+    const dustSystem = new THREE.Points(dustGeo, dustMat);
+    scene.add(dustSystem);
+
+    const keys = {};
+    let verticalVelocity = 0;
+    let isGrounded = true;
+    const gravity = 24.0;
+    const jumpVelocity = 8.6;
+
+    window.addEventListener('keydown', (e) => {
+      keys[e.code] = true;
+      if (e.code === 'Space' && isGrounded && !isEntering) {
+        verticalVelocity = jumpVelocity;
+        isGrounded = false;
+        playJumpSound();
+      }
+      if (e.code === 'KeyE' && isNearDoor && !isEntering) {
+        enterDarkDoor();
+      }
+    });
+
+    window.addEventListener('keyup', (e) => {
+      keys[e.code] = false;
+    });
+
+    let yaw = 0;
+    let pitch = -0.02;
+    let hasLastPointer = false;
+    let lastPointer = { x: 0, y: 0 };
+    let isEntering = false;
+
+    const raycaster = new THREE.Raycaster();
+    const pointer = new THREE.Vector2();
+
+    window.addEventListener('mousemove', (e) => {
+      if (isEntering) return;
+      if (!hasLastPointer) {
+        lastPointer.x = e.clientX;
+        lastPointer.y = e.clientY;
+        hasLastPointer = true;
+        return;
+      }
+      const dx = e.clientX - lastPointer.x;
+      const dy = e.clientY - lastPointer.y;
+      lastPointer.x = e.clientX;
+      lastPointer.y = e.clientY;
+
+      yaw -= dx * 0.0036;
+      pitch -= dy * 0.0032;
+      pitch = Math.max(-Math.PI / 2.2, Math.min(Math.PI / 2.2, pitch));
+    });
+
+    renderer.domElement.addEventListener('click', (e) => {
+      if (isEntering) return;
+      initAmbienceAudio();
+
+      const rect = renderer.domElement.getBoundingClientRect();
+      pointer.x = ((e.clientX - rect.left) / rect.width) * 2 - 1;
+      pointer.y = -((e.clientY - rect.top) / rect.height) * 2 + 1;
+      raycaster.setFromCamera(pointer, camera);
+
+      const hits = raycaster.intersectObjects([darkDoorMesh], true);
+      if (hits.length > 0 && hits[0].distance < 10) {
+        enterDarkDoor();
+      }
+    });
+
+    const doorPrompt = document.getElementById('door-prompt');
+    const fadeOverlay = document.getElementById('fade-overlay');
+    doorPrompt.addEventListener('click', () => {
+      if (!isEntering) {
+        initAmbienceAudio();
+        enterDarkDoor();
+      }
+    });
+
+    function enterDarkDoor() {
+      isEntering = true;
+      doorPrompt.style.display = 'none';
+      fadeOverlay.classList.remove('revealed');
+      fadeOverlay.classList.add('exiting');
+
+      setTimeout(() => {
+        if (ABRIR_EN_NUEVA_PESTANA) {
+          window.open(DESTINO_URL, '_blank', 'noopener,noreferrer');
+        } else {
+          window.location.href = DESTINO_URL;
+        }
+      }, 850);
+    }
+
+    // Colisiones: impide entrar a la recepción destruida y mantiene al jugador dentro del pasillo
+    const colliders = [
+      { minX: -15.0, maxX: -3.2, minZ: 5.4, maxZ: 18.6 },
+      { minX: 1.9, maxX: 3.1, minZ: 7.9, maxZ: 9.1 },
+      { minX: 2.4, maxX: 3.3, minZ: 6.8, maxZ: 7.8 },
+      { minX: -3.0, maxX: -2.2, minZ: -9.4, maxZ: -8.6 },
+      { minX: 1.8, maxX: 3.0, minZ: -17.0, maxZ: -16.0 }
+    ];
+
+    function collidesAt(x, z) {
+      const radius = 0.65;
+      if (x - radius < -corridorWidth / 2 + 0.35 || x + radius > corridorWidth / 2 - 0.35) {
+        return true;
+      }
+      if (z - radius < -27.5 || z + radius > 27.3) {
+        return true;
+      }
+      for (const c of colliders) {
+        if (
+          x + radius > c.minX &&
+          x - radius < c.maxX &&
+          z + radius > c.minZ &&
+          z - radius < c.maxZ
+        ) {
+          return true;
+        }
+      }
+      return false;
+    }
+
+    const clock = new THREE.Clock();
+    let isNearDoor = false;
+    const doorWorldPos = new THREE.Vector3(0, 1.8, -27.6);
+
+    function animate() {
+      requestAnimationFrame(animate);
+      const dt = Math.min(clock.getDelta(), 0.05);
+      const elapsed = clock.getElapsedTime();
+
+      dripTimer -= dt;
+      if (dripTimer <= 0) {
+        playDripSound();
+        dripTimer = 2.4 + Math.random() * 4.5;
+      }
+
+      creakTimer -= dt;
+      if (creakTimer <= 0) {
+        playMetalCreakSound();
+        creakTimer = 9.0 + Math.random() * 11.0;
+      }
+
+      if (!isEntering) {
+        const euler = new THREE.Euler(pitch, yaw, 0, 'YXZ');
+        camera.quaternion.setFromEuler(euler);
+
+        const forward = new THREE.Vector3(0, 0, -1).applyAxisAngle(new THREE.Vector3(0, 1, 0), yaw);
+        const right = new THREE.Vector3(1, 0, 0).applyAxisAngle(new THREE.Vector3(0, 1, 0), yaw);
+        const move = new THREE.Vector3();
+
+        if (keys['KeyW'] || keys['ArrowUp']) move.add(forward);
+        if (keys['KeyS'] || keys['ArrowDown']) move.sub(forward);
+        if (keys['KeyD'] || keys['ArrowRight']) move.add(right);
+        if (keys['KeyA'] || keys['ArrowLeft']) move.sub(right);
+
+        const isMoving = move.lengthSq() > 0;
+        if (isMoving) {
+          move.normalize().multiplyScalar(6.8 * dt);
+          const nextX = camera.position.x + move.x;
+          const nextZ = camera.position.z + move.z;
+
+          if (!collidesAt(nextX, camera.position.z)) camera.position.x = nextX;
+          if (!collidesAt(camera.position.x, nextZ)) camera.position.z = nextZ;
+
+          if (isGrounded) {
+            stepTimer -= dt;
+            if (stepTimer <= 0) {
+              playFootstepSound();
+              stepTimer = 0.44;
+            }
+          }
+        } else {
+          stepTimer = 0;
+        }
+
+        if (!isGrounded) {
+          verticalVelocity -= gravity * dt;
+          camera.position.y += verticalVelocity * dt;
+          if (camera.position.y <= eyeHeight) {
+            camera.position.y = eyeHeight;
+            verticalVelocity = 0;
+            isGrounded = true;
+            playFootstepSound();
+          }
+        } else {
+          const idleBreath = Math.sin(elapsed * 1.4) * 0.022;
+          const walkBob = isMoving ? Math.sin(elapsed * 11.5) * 0.05 : 0;
+          camera.position.y = eyeHeight + idleBreath + walkBob;
+        }
+
+        playerFlashLight.position.copy(camera.position);
+        const lookDir = new THREE.Vector3(0, 0, -1).applyQuaternion(camera.quaternion);
+        playerFlashLight.target.position.copy(camera.position).add(lookDir.multiplyScalar(10));
+        playerFlashLight.target.updateMatrixWorld();
+
+        const distToDoor = camera.position.distanceTo(doorWorldPos);
+        isNearDoor = distToDoor < 5.5;
+        doorPrompt.style.display = isNearDoor ? 'flex' : 'none';
+      }
+
+      const f1 = Math.sin(elapsed * 19) * Math.cos(elapsed * 7.3);
+      flickerLight1.intensity = f1 > 0.72 ? 1.2 : 6.2 + Math.sin(elapsed * 3.1) * 0.8;
+      flickerLight2.intensity = Math.sin(elapsed * 13.7 + 1.4) > 0.82 ? 0.6 : 4.8;
+      flickerLight3.intensity = Math.cos(elapsed * 9.2 + 2.5) > 0.78 ? 0.4 : 3.9;
+
+      const dAttr = dustGeo.getAttribute('position');
+      for (let i = 0; i < dustCount; i++) {
+        let y = dAttr.getY(i) - 0.14 * dt;
+        let x = dAttr.getX(i) + Math.sin(elapsed * 0.6 + i) * 0.08 * dt;
+        if (y < 0.1) y = corridorHeight - 0.2;
+        dAttr.setXY(i, x, y);
+      }
+      dAttr.needsUpdate = true;
+
+      renderer.render(scene, camera);
+    }
+
+    animate();
+
+    window.addEventListener('resize', () => {
+      camera.aspect = window.innerWidth / window.innerHeight;
+      camera.updateProjectionMatrix();
+      renderer.setSize(window.innerWidth, window.innerHeight);
+    });
+  </script>
+</body>
+</html>
