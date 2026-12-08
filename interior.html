@@ -196,6 +196,44 @@
       humOsc.start(0);
     }
 
+    function playFlashlightClickSound() {
+      initAmbienceAudio();
+      if (!audioCtx || audioCtx.state !== 'running') return;
+      const now = audioCtx.currentTime;
+      const osc = audioCtx.createOscillator();
+      const gain = audioCtx.createGain();
+      osc.type = 'square';
+      osc.frequency.setValueAtTime(1400, now);
+      osc.frequency.exponentialRampToValueAtTime(420, now + 0.025);
+
+      gain.gain.setValueAtTime(0.08, now);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.03);
+
+      osc.connect(gain);
+      gain.connect(audioCtx.destination);
+      osc.start(now);
+      osc.stop(now + 0.035);
+    }
+
+    function playEntityAggroSound() {
+      initAmbienceAudio();
+      if (!audioCtx || audioCtx.state !== 'running') return;
+      const now = audioCtx.currentTime;
+      const osc = audioCtx.createOscillator();
+      const gain = audioCtx.createGain();
+      osc.type = 'sawtooth';
+      osc.frequency.setValueAtTime(190, now);
+      osc.frequency.exponentialRampToValueAtTime(58, now + 0.34);
+
+      gain.gain.setValueAtTime(0.14, now);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.36);
+
+      osc.connect(gain);
+      gain.connect(audioCtx.destination);
+      osc.start(now);
+      osc.stop(now + 0.38);
+    }
+
     function playDripSound() {
       if (!audioCtx || audioCtx.state !== 'running') return;
       const now = audioCtx.currentTime;
@@ -330,7 +368,7 @@
 
     const fogColor = new THREE.Color(0x03060c);
     scene.background = fogColor;
-    scene.fog = new THREE.FogExp2(0x03060c, 0.048);
+    scene.fog = new THREE.FogExp2(0x03060c, 0.045);
 
     const eyeHeight = 2.25;
     const camera = new THREE.PerspectiveCamera(
@@ -347,10 +385,10 @@
     renderer.shadowMap.enabled = true;
     renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    renderer.toneMappingExposure = 0.92;
+    renderer.toneMappingExposure = 1.02;
     container.appendChild(renderer.domElement);
 
-    const hemiLight = new THREE.HemisphereLight(0x1e334d, 0x040609, 0.42);
+    const hemiLight = new THREE.HemisphereLight(0x1e334d, 0x040609, 0.45);
     scene.add(hemiLight);
 
     const flickerLight1 = new THREE.PointLight(0x5c7c99, 6.5, 16, 1.8);
@@ -365,10 +403,19 @@
     flickerLight3.position.set(0, 4.6, -18);
     scene.add(flickerLight3);
 
-    const playerFlashLight = new THREE.SpotLight(0x94a3b8, 9.5, 22, Math.PI / 5.2, 0.65, 1.5);
+    // Linterna más potente y abierta
+    let flashlightOn = true;
+    const baseFlashlightIntensity = 28.0;
+    const playerFlashLight = new THREE.SpotLight(0xeef6ff, baseFlashlightIntensity, 42, Math.PI / 3.9, 0.52, 1.2);
     playerFlashLight.position.copy(camera.position);
     scene.add(playerFlashLight);
     scene.add(playerFlashLight.target);
+
+    function setFlashlightState(state) {
+      flashlightOn = state;
+      playerFlashLight.intensity = flashlightOn ? baseFlashlightIntensity : 0;
+      playFlashlightClickSound();
+    }
 
     function createConcreteTexture() {
       const canvas = document.createElement('canvas');
@@ -423,6 +470,63 @@
       return tex;
     }
 
+    // Textura del letrero dañado: PARE (rojo), LLAME (amarillo), ESPERE (verde)
+    function createDamagedSignalTexture(redOn, yellowOn, greenOn) {
+      const canvas = document.createElement('canvas');
+      canvas.width = 1024;
+      canvas.height = 220;
+      const ctx = canvas.getContext('2d');
+
+      ctx.fillStyle = '#07090d';
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+      // Grietas y suciedad en la carcasa del letrero
+      ctx.strokeStyle = 'rgba(15, 20, 28, 0.85)';
+      ctx.lineWidth = 4;
+      ctx.strokeRect(10, 10, canvas.width - 20, canvas.height - 20);
+
+      for (let i = 0; i < 14; i++) {
+        ctx.strokeStyle = 'rgba(0, 0, 0, 0.65)';
+        ctx.lineWidth = 2 + (i % 3);
+        ctx.beginPath();
+        let sx = (i * 79) % canvas.width;
+        let sy = (i * 37) % canvas.height;
+        ctx.moveTo(sx, sy);
+        for (let k = 0; k < 4; k++) {
+          sx += ((i * 29 + k * 19) % 46) - 23;
+          sy += ((i * 17 + k * 13) % 34) - 17;
+          ctx.lineTo(sx, sy);
+        }
+        ctx.stroke();
+      }
+
+      ctx.font = '900 84px system-ui, -apple-system, Arial, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+
+      function drawWord(text, x, active, activeColor, glowColor, dimColor) {
+        ctx.save();
+        if (active) {
+          ctx.shadowColor = glowColor;
+          ctx.shadowBlur = 34;
+          ctx.fillStyle = activeColor;
+        } else {
+          ctx.shadowBlur = 0;
+          ctx.fillStyle = dimColor;
+        }
+        ctx.fillText(text, x, canvas.height / 2 + 4);
+        ctx.restore();
+      }
+
+      drawWord('PARE', 210, redOn, '#ff2a2a', '#ff1a1a', '#3a1111');
+      drawWord('LLAME', 515, yellowOn, '#facc15', '#eab308', '#38300c');
+      drawWord('ESPERE', 815, greenOn, '#22c55e', '#16a34a', '#0f331c');
+
+      const tex = new THREE.CanvasTexture(canvas);
+      tex.colorSpace = THREE.SRGBColorSpace;
+      return tex;
+    }
+
     const floorTex = createConcreteTexture();
     const floorMat = new THREE.MeshStandardMaterial({
       map: floorTex,
@@ -470,7 +574,6 @@
     ceiling.position.set(0, corridorHeight, centerZ);
     scene.add(ceiling);
 
-    // Pared izquierda con abertura hacia la recepción destruida (z entre 6 y 18)
     const leftWallBack = new THREE.Mesh(new THREE.BoxGeometry(0.6, corridorHeight, 20), wallMat);
     leftWallBack.position.set(-corridorWidth / 2, corridorHeight / 2, 18);
     leftWallBack.castShadow = true;
@@ -483,19 +586,16 @@
     leftWallFront.receiveShadow = true;
     scene.add(leftWallFront);
 
-    // Pared derecha continua
     const rightWall = new THREE.Mesh(new THREE.BoxGeometry(0.6, corridorHeight, corridorLength), wallMat);
     rightWall.position.set(corridorWidth / 2, corridorHeight / 2, centerZ);
     rightWall.castShadow = true;
     rightWall.receiveShadow = true;
     scene.add(rightWall);
 
-    // Pared trasera
     const backWall = new THREE.Mesh(new THREE.BoxGeometry(corridorWidth + 1, corridorHeight, 0.6), wallMat);
     backWall.position.set(0, corridorHeight / 2, 28);
     scene.add(backWall);
 
-    // Pared frontal con la puerta oscura al final del pasillo (z = -28)
     const frontWallLeft = new THREE.Mesh(new THREE.BoxGeometry(2.4, corridorHeight, 0.6), wallMat);
     frontWallLeft.position.set(-2.5, corridorHeight / 2, -28);
     scene.add(frontWallLeft);
@@ -508,7 +608,6 @@
     frontWallTop.position.set(0, corridorHeight - 0.75, -28);
     scene.add(frontWallTop);
 
-    // Puerta oscura (sin luz blanca, tono sombrío y metálico oscuro)
     const darkDoorGroup = new THREE.Group();
     darkDoorGroup.position.set(0, 0, -27.95);
     scene.add(darkDoorGroup);
@@ -541,7 +640,33 @@
     doorHandle.position.set(0.95, 1.55, 0.24);
     darkDoorGroup.add(doorHandle);
 
-    // Recepción destruida a la izquierda (x entre -14 y -3.7, z entre 6 y 18), bloqueada por escombros y mostrador roto
+    // Letrero intermitente dañado arriba de la puerta: PARE (rojo) LLAME (amarillo) ESPERE (verde)
+    const signalGroup = new THREE.Group();
+    signalGroup.position.set(0, 4.38, 0.36);
+    signalGroup.rotation.z = -0.045;
+    darkDoorGroup.add(signalGroup);
+
+    const signalHousing = new THREE.Mesh(
+      new THREE.BoxGeometry(4.1, 0.92, 0.24),
+      new THREE.MeshStandardMaterial({ color: 0x12161d, roughness: 0.85, metalness: 0.65 })
+    );
+    signalHousing.castShadow = true;
+    signalGroup.add(signalHousing);
+
+    const signalBoardMat = new THREE.MeshBasicMaterial({
+      map: createDamagedSignalTexture(true, false, false)
+    });
+    const signalBoard = new THREE.Mesh(
+      new THREE.PlaneGeometry(3.92, 0.82),
+      signalBoardMat
+    );
+    signalBoard.position.set(0, 0, 0.13);
+    signalGroup.add(signalBoard);
+
+    const signalLight = new THREE.PointLight(0xff2a2a, 2.2, 6.5, 1.8);
+    signalLight.position.set(-1.2, -0.1, 0.65);
+    signalGroup.add(signalLight);
+
     const recBackWall = new THREE.Mesh(new THREE.BoxGeometry(10.5, corridorHeight, 0.5), wallMat);
     recBackWall.position.set(-8.8, corridorHeight / 2, 18.2);
     scene.add(recBackWall);
@@ -554,7 +679,6 @@
     recFrontWall.position.set(-8.8, corridorHeight / 2, 5.8);
     scene.add(recFrontWall);
 
-    // Mostrador de recepción caído y destruido bloqueando el acceso
     const brokenDesk = new THREE.Mesh(
       new THREE.BoxGeometry(4.4, 0.95, 1.15),
       new THREE.MeshStandardMaterial({ color: 0x261d17, roughness: 0.9 })
@@ -565,7 +689,6 @@
     brokenDesk.receiveShadow = true;
     scene.add(brokenDesk);
 
-    // Escombros, vigas caídas y restos que impiden pasar a la recepción
     const debrisMat = new THREE.MeshStandardMaterial({ color: 0x222730, roughness: 0.95 });
     const debrisCoords = [
       [-4.2, 0.35, 9.5, 1.3, 0.7, 1.1, 0.5],
@@ -586,14 +709,12 @@
       scene.add(chunk);
     });
 
-    // Viga metálica caída atravesando la entrada de la recepción
     const fallenBeam = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.38, 4.6), rustedMetalMat);
     fallenBeam.position.set(-4.1, 0.75, 11.5);
     fallenBeam.rotation.set(0.32, 0.15, -0.58);
     fallenBeam.castShadow = true;
     scene.add(fallenBeam);
 
-    // Tuberías industriales, pilares y lámparas rotas a lo largo del pasillo
     for (let z = 22; z >= -24; z -= 8) {
       const rib = new THREE.Mesh(new THREE.BoxGeometry(corridorWidth + 0.4, 0.38, 0.42), darkSteelMat);
       rib.position.set(0, corridorHeight - 0.19, z);
@@ -622,7 +743,6 @@
       scene.add(fixture);
     }
 
-    // Tubería oxidada a lo largo del techo derecho
     const pipe = new THREE.Mesh(
       new THREE.CylinderGeometry(0.18, 0.18, corridorLength, 12),
       rustedMetalMat
@@ -631,7 +751,6 @@
     pipe.position.set(corridorWidth / 2 - 0.65, corridorHeight - 0.75, centerZ);
     scene.add(pipe);
 
-    // Cajas y barriles abandonados en el pasillo
     const crateMat = new THREE.MeshStandardMaterial({ color: 0x2b221b, roughness: 0.92 });
     const barrelMat = new THREE.MeshStandardMaterial({ color: 0x162433, roughness: 0.72, metalness: 0.5 });
 
@@ -659,7 +778,315 @@
     barrel2.castShadow = true;
     scene.add(barrel2);
 
-    // Partículas de polvo / esporas flotando en la oscuridad
+    // =========================================================================
+    // ENTIDAD: HOMBRE MEDIDO DEFORMADO, BLANCO, PELÓN, OJOS ROJOS
+    // - Se mueve solo cuando no lo ves (o huye agresivo si lo alumbras)
+    // - Al quedarte quieto/mirarlo hace poses creepy
+    // - Si lo alumbras con la linterna: se pone agresivo y corre a ocultarse, luego regresa
+    // =========================================================================
+    const stalkerRoot = new THREE.Group();
+    stalkerRoot.position.set(0.8, 0, -19.5);
+    scene.add(stalkerRoot);
+
+    const paleSkinMat = new THREE.MeshStandardMaterial({
+      color: 0xe6e8ed,
+      roughness: 0.62,
+      metalness: 0.04
+    });
+    const paleScarMat = new THREE.MeshStandardMaterial({
+      color: 0xc2c7d1,
+      roughness: 0.78,
+      metalness: 0.06
+    });
+    const redEyeMat = new THREE.MeshBasicMaterial({
+      color: 0xff1a1a
+    });
+
+    const torsoPivot = new THREE.Group();
+    torsoPivot.position.set(0, 1.08, 0);
+    stalkerRoot.add(torsoPivot);
+
+    const chestMesh = new THREE.Mesh(
+      new THREE.DodecahedronGeometry(0.34, 1),
+      paleSkinMat
+    );
+    chestMesh.scale.set(1.15, 1.32, 0.78);
+    chestMesh.position.set(0.03, 0.26, 0);
+    chestMesh.castShadow = true;
+    torsoPivot.add(chestMesh);
+
+    const ribBulge = new THREE.Mesh(
+      new THREE.SphereGeometry(0.24, 10, 10),
+      paleScarMat
+    );
+    ribBulge.scale.set(1.25, 0.7, 0.9);
+    ribBulge.position.set(-0.07, 0.14, 0.09);
+    ribBulge.castShadow = true;
+    torsoPivot.add(ribBulge);
+
+    const headPivot = new THREE.Group();
+    headPivot.position.set(0.02, 0.66, 0.05);
+    torsoPivot.add(headPivot);
+
+    const skullMesh = new THREE.Mesh(
+      new THREE.SphereGeometry(0.25, 14, 14),
+      paleSkinMat
+    );
+    skullMesh.scale.set(0.92, 1.18, 1.06);
+    skullMesh.position.set(0, 0.14, 0.02);
+    skullMesh.castShadow = true;
+    headPivot.add(skullMesh);
+
+    const browRidge = new THREE.Mesh(
+      new THREE.BoxGeometry(0.34, 0.07, 0.14),
+      paleScarMat
+    );
+    browRidge.position.set(0, 0.19, 0.21);
+    browRidge.rotation.x = 0.22;
+    headPivot.add(browRidge);
+
+    const jawMesh = new THREE.Mesh(
+      new THREE.ConeGeometry(0.16, 0.26, 7),
+      paleSkinMat
+    );
+    jawMesh.rotation.x = Math.PI - 0.18;
+    jawMesh.rotation.z = 0.09;
+    jawMesh.scale.set(1.15, 1, 0.85);
+    jawMesh.position.set(0.02, -0.04, 0.08);
+    jawMesh.castShadow = true;
+    headPivot.add(jawMesh);
+
+    const leftEye = new THREE.Mesh(new THREE.SphereGeometry(0.042, 10, 10), redEyeMat);
+    leftEye.position.set(-0.082, 0.145, 0.235);
+    headPivot.add(leftEye);
+
+    const rightEye = new THREE.Mesh(new THREE.SphereGeometry(0.048, 10, 10), redEyeMat);
+    rightEye.position.set(0.086, 0.132, 0.235);
+    headPivot.add(rightEye);
+
+    const eyeGlowLight = new THREE.PointLight(0xff1e1e, 2.4, 5.5, 1.8);
+    eyeGlowLight.position.set(0, 0.14, 0.42);
+    headPivot.add(eyeGlowLight);
+
+    function createDeformedArm(side) {
+      const shoulder = new THREE.Group();
+      shoulder.position.set(side * 0.36, 0.45, 0.02);
+
+      const upperLen = side < 0 ? 0.54 : 0.46;
+      const upper = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.075, 0.06, upperLen, 8),
+        paleSkinMat
+      );
+      upper.position.y = -upperLen / 2;
+      upper.castShadow = true;
+      shoulder.add(upper);
+
+      const elbow = new THREE.Group();
+      elbow.position.set(0, -upperLen, 0);
+      shoulder.add(elbow);
+
+      const foreLen = side < 0 ? 0.56 : 0.48;
+      const forearm = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.065, 0.045, foreLen, 8),
+        paleScarMat
+      );
+      forearm.position.y = -foreLen / 2;
+      forearm.castShadow = true;
+      elbow.add(forearm);
+
+      const hand = new THREE.Mesh(
+        new THREE.BoxGeometry(0.11, 0.18, 0.06),
+        paleSkinMat
+      );
+      hand.position.set(0, -foreLen - 0.07, 0.02);
+      hand.castShadow = true;
+      elbow.add(hand);
+
+      for (let f = -1; f <= 1; f++) {
+        const finger = new THREE.Mesh(
+          new THREE.CylinderGeometry(0.014, 0.008, 0.19, 5),
+          paleSkinMat
+        );
+        finger.position.set(f * 0.032, -foreLen - 0.22, 0.03);
+        finger.rotation.x = 0.35 + f * 0.14;
+        finger.rotation.z = f * 0.18;
+        elbow.add(finger);
+      }
+
+      return { shoulder, elbow };
+    }
+
+    const leftArm = createDeformedArm(-1);
+    const rightArm = createDeformedArm(1);
+    torsoPivot.add(leftArm.shoulder);
+    torsoPivot.add(rightArm.shoulder);
+
+    function createDeformedLeg(side) {
+      const hip = new THREE.Group();
+      hip.position.set(side * 0.19, 1.05, 0);
+
+      const thighLen = 0.52;
+      const thigh = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.105, 0.08, thighLen, 8),
+        paleSkinMat
+      );
+      thigh.position.y = -thighLen / 2;
+      thigh.castShadow = true;
+      hip.add(thigh);
+
+      const knee = new THREE.Group();
+      knee.position.set(0, -thighLen, 0);
+      hip.add(knee);
+
+      const shinLen = side > 0 ? 0.54 : 0.48;
+      const shin = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.08, 0.055, shinLen, 8),
+        paleScarMat
+      );
+      shin.position.y = -shinLen / 2;
+      shin.castShadow = true;
+      knee.add(shin);
+
+      const foot = new THREE.Mesh(
+        new THREE.BoxGeometry(0.14, 0.07, 0.28),
+        paleSkinMat
+      );
+      foot.position.set(0, -shinLen - 0.03, 0.06);
+      foot.castShadow = true;
+      knee.add(foot);
+
+      return { hip, knee };
+    }
+
+    const leftLeg = createDeformedLeg(-1);
+    const rightLeg = createDeformedLeg(1);
+    stalkerRoot.add(leftLeg.hip);
+    stalkerRoot.add(rightLeg.hip);
+
+    const CREEPY_POSES = [
+      {
+        rootY: 0,
+        torso: { x: 0.24, y: 0.18, z: -0.14 },
+        head: { x: 0.16, y: -0.28, z: 0.56 },
+        lShoulder: { x: -0.35, y: 0.1, z: 0.28 },
+        lElbow: { x: -1.15, y: 0.3, z: 0.2 },
+        rShoulder: { x: 0.42, y: -0.2, z: -0.45 },
+        rElbow: { x: -0.65, y: -0.4, z: -0.25 },
+        lHip: { x: -0.18, y: 0.1, z: 0.08 },
+        lKnee: { x: 0.32, y: 0, z: 0 },
+        rHip: { x: 0.22, y: -0.12, z: -0.1 },
+        rKnee: { x: 0.18, y: 0, z: 0 }
+      },
+      {
+        rootY: -0.26,
+        torso: { x: 0.52, y: -0.25, z: 0.16 },
+        head: { x: -0.38, y: 0.34, z: -0.48 },
+        lShoulder: { x: -1.65, y: 0.25, z: 0.42 },
+        lElbow: { x: -0.85, y: 0.2, z: 0.35 },
+        rShoulder: { x: -0.2, y: 0.35, z: -0.18 },
+        rElbow: { x: -1.45, y: -0.35, z: -0.15 },
+        lHip: { x: -0.62, y: 0.22, z: 0.14 },
+        lKnee: { x: 1.05, y: 0, z: 0 },
+        rHip: { x: -0.35, y: -0.18, z: -0.16 },
+        rKnee: { x: 0.72, y: 0, z: 0 }
+      },
+      {
+        rootY: -0.1,
+        torso: { x: 0.14, y: 0.42, z: 0.24 },
+        head: { x: 0.28, y: -0.46, z: -0.62 },
+        lShoulder: { x: -1.1, y: 0.45, z: 0.65 },
+        lElbow: { x: -0.45, y: 0.5, z: 0.1 },
+        rShoulder: { x: -1.25, y: -0.4, z: -0.55 },
+        rElbow: { x: -1.3, y: -0.2, z: -0.3 },
+        lHip: { x: 0.15, y: -0.15, z: 0.18 },
+        lKnee: { x: 0.25, y: 0, z: 0 },
+        rHip: { x: -0.28, y: 0.2, z: -0.22 },
+        rKnee: { x: 0.55, y: 0, z: 0 }
+      },
+      {
+        rootY: -0.18,
+        torso: { x: 0.44, y: 0.08, z: -0.2 },
+        head: { x: -0.12, y: 0.22, z: 0.64 },
+        lShoulder: { x: -1.35, y: 0.15, z: 0.15 },
+        lElbow: { x: -0.95, y: 0.4, z: 0.25 },
+        rShoulder: { x: -1.48, y: -0.22, z: -0.2 },
+        rElbow: { x: -0.55, y: -0.3, z: -0.2 },
+        lHip: { x: -0.45, y: 0.08, z: 0.06 },
+        lKnee: { x: 0.78, y: 0, z: 0 },
+        rHip: { x: -0.12, y: -0.1, z: -0.08 },
+        rKnee: { x: 0.34, y: 0, z: 0 }
+      }
+    ];
+
+    function applyCreepyPose(poseIndex) {
+      const p = CREEPY_POSES[poseIndex % CREEPY_POSES.length];
+      stalkerRoot.position.y = p.rootY;
+      torsoPivot.rotation.set(p.torso.x, p.torso.y, p.torso.z);
+      headPivot.rotation.set(p.head.x, p.head.y, p.head.z);
+
+      leftArm.shoulder.rotation.set(p.lShoulder.x, p.lShoulder.y, p.lShoulder.z);
+      leftArm.elbow.rotation.set(p.lElbow.x, p.lElbow.y, p.lElbow.z);
+
+      rightArm.shoulder.rotation.set(p.rShoulder.x, p.rShoulder.y, p.rShoulder.z);
+      rightArm.elbow.rotation.set(p.rElbow.x, p.rElbow.y, p.rElbow.z);
+
+      leftLeg.hip.rotation.set(p.lHip.x, p.lHip.y, p.lHip.z);
+      leftLeg.knee.rotation.set(p.lKnee.x, p.lKnee.y, p.lKnee.z);
+
+      rightLeg.hip.rotation.set(p.rHip.x, p.rHip.y, p.rHip.z);
+      rightLeg.knee.rotation.set(p.rKnee.x, p.rKnee.y, p.rKnee.z);
+    }
+
+    let currentPoseIndex = 0;
+    let wasSeenLastFrame = false;
+    let stalkerWalkCycle = 0;
+    let fleeTimer = 0;
+    let returnCooldown = 0;
+    let fleeDirX = 0;
+    let fleeDirZ = -1;
+    applyCreepyPose(currentPoseIndex);
+
+    const _camForward = new THREE.Vector3();
+    const _toEntity = new THREE.Vector3();
+    const _spotDir = new THREE.Vector3();
+    const _camToEntityFull = new THREE.Vector3();
+
+    function isEntitySeenByPlayer() {
+      camera.getWorldDirection(_camForward);
+      _camForward.y = 0;
+      if (_camForward.lengthSq() < 1e-6) return false;
+      _camForward.normalize();
+
+      _toEntity.subVectors(stalkerRoot.position, camera.position);
+      const dist = _toEntity.length();
+      if (dist > 45) return false;
+
+      _toEntity.y = 0;
+      if (_toEntity.lengthSq() < 1e-6) return true;
+      _toEntity.normalize();
+
+      const dot = _camForward.dot(_toEntity);
+      return dot > 0.34;
+    }
+
+    function isHitByFlashlight() {
+      if (!flashlightOn) return false;
+      camera.getWorldDirection(_spotDir);
+      _spotDir.normalize();
+
+      _camToEntityFull.set(
+        stalkerRoot.position.x - camera.position.x,
+        (stalkerRoot.position.y + 1.45) - camera.position.y,
+        stalkerRoot.position.z - camera.position.z
+      );
+      const dist = _camToEntityFull.length();
+      if (dist > 34) return false;
+      _camToEntityFull.normalize();
+
+      // Dentro del cono de la linterna
+      return _spotDir.dot(_camToEntityFull) > 0.84;
+    }
+
     const dustCount = 1400;
     const dustPositions = new Float32Array(dustCount * 3);
     for (let i = 0; i < dustCount; i++) {
@@ -690,6 +1117,9 @@
         verticalVelocity = jumpVelocity;
         isGrounded = false;
         playJumpSound();
+      }
+      if (e.code === 'KeyF' && !isEntering) {
+        setFlashlightState(!flashlightOn);
       }
       if (e.code === 'KeyE' && isNearDoor && !isEntering) {
         enterDarkDoor();
@@ -727,8 +1157,15 @@
       pitch = Math.max(-Math.PI / 2.2, Math.min(Math.PI / 2.2, pitch));
     });
 
-    renderer.domElement.addEventListener('click', (e) => {
+    renderer.domElement.addEventListener('mousedown', (e) => {
       if (isEntering) return;
+      if (e.button === 2) {
+        setFlashlightState(!flashlightOn);
+      }
+    });
+
+    renderer.domElement.addEventListener('click', (e) => {
+      if (isEntering || e.button !== 0) return;
       initAmbienceAudio();
 
       const rect = renderer.domElement.getBoundingClientRect();
@@ -766,7 +1203,6 @@
       }, 850);
     }
 
-    // Colisiones: impide entrar a la recepción destruida y mantiene al jugador dentro del pasillo
     const colliders = [
       { minX: -15.0, maxX: -3.2, minZ: 5.4, maxZ: 18.6 },
       { minX: 1.9, maxX: 3.1, minZ: 7.9, maxZ: 9.1 },
@@ -775,8 +1211,7 @@
       { minX: 1.8, maxX: 3.0, minZ: -17.0, maxZ: -16.0 }
     ];
 
-    function collidesAt(x, z) {
-      const radius = 0.65;
+    function collidesAt(x, z, radius = 0.65) {
       if (x - radius < -corridorWidth / 2 + 0.35 || x + radius > corridorWidth / 2 - 0.35) {
         return true;
       }
@@ -799,6 +1234,7 @@
     const clock = new THREE.Clock();
     let isNearDoor = false;
     const doorWorldPos = new THREE.Vector3(0, 1.8, -27.6);
+    let lastSignalCombo = '';
 
     function animate() {
       requestAnimationFrame(animate);
@@ -867,12 +1303,174 @@
 
         playerFlashLight.position.copy(camera.position);
         const lookDir = new THREE.Vector3(0, 0, -1).applyQuaternion(camera.quaternion);
-        playerFlashLight.target.position.copy(camera.position).add(lookDir.multiplyScalar(10));
+        playerFlashLight.target.position.copy(camera.position).add(lookDir.multiplyScalar(12));
         playerFlashLight.target.updateMatrixWorld();
+        if (flashlightOn) {
+          const sway = 1 + Math.sin(elapsed * 11.5) * (isMoving ? 0.04 : 0.012);
+          playerFlashLight.intensity = baseFlashlightIntensity * sway;
+        }
+
+        // Entidad: reacción agresiva al alumbrarla, huye para no ser vista y luego regresa
+        const seenNow = isEntitySeenByPlayer();
+        const litNow = isHitByFlashlight();
+        const dxToPlayer = camera.position.x - stalkerRoot.position.x;
+        const dzToPlayer = camera.position.z - stalkerRoot.position.z;
+        const distToPlayer = Math.hypot(dxToPlayer, dzToPlayer);
+
+        if (litNow && fleeTimer <= 0.15) {
+          if (fleeTimer <= 0) playEntityAggroSound();
+          fleeTimer = 2.6;
+          returnCooldown = 2.2;
+          const awayX = stalkerRoot.position.x - camera.position.x;
+          const awayZ = stalkerRoot.position.z - camera.position.z;
+          const awayLen = Math.hypot(awayX, awayZ) || 1;
+          // Busca escapar hacia un lado / fondo fuera de la vista directa
+          const sideSign = stalkerRoot.position.x >= 0 ? 1 : -1;
+          fleeDirX = (awayX / awayLen) * 0.55 + sideSign * 0.83;
+          fleeDirZ = (awayZ / awayLen) * 0.83;
+          const fLen = Math.hypot(fleeDirX, fleeDirZ) || 1;
+          fleeDirX /= fLen;
+          fleeDirZ /= fLen;
+        }
+
+        if (fleeTimer > 0) {
+          fleeTimer -= dt;
+          wasSeenLastFrame = false;
+          eyeGlowLight.intensity = 5.5 + Math.sin(elapsed * 45) * 2.0;
+
+          const sprintSpeed = 12.8;
+          const stepX = fleeDirX * sprintSpeed * dt;
+          const stepZ = fleeDirZ * sprintSpeed * dt;
+
+          let candX = stalkerRoot.position.x + stepX;
+          let candZ = stalkerRoot.position.z + stepZ;
+
+          if (collidesAt(candX, stalkerRoot.position.z, 0.5)) {
+            fleeDirX *= -1;
+            candX = stalkerRoot.position.x + fleeDirX * sprintSpeed * dt;
+          }
+          if (collidesAt(stalkerRoot.position.x, candZ, 0.5)) {
+            fleeDirZ *= -1;
+            candZ = stalkerRoot.position.z + fleeDirZ * sprintSpeed * dt;
+          }
+
+          if (!collidesAt(candX, stalkerRoot.position.z, 0.5)) stalkerRoot.position.x = candX;
+          if (!collidesAt(stalkerRoot.position.x, candZ, 0.5)) stalkerRoot.position.z = candZ;
+
+          stalkerRoot.rotation.y = Math.atan2(fleeDirX, fleeDirZ);
+
+          // Carrera agresiva y espasmódica
+          stalkerWalkCycle += dt * 22;
+          stalkerRoot.position.y = Math.abs(Math.sin(stalkerWalkCycle)) * 0.14;
+          torsoPivot.rotation.set(
+            0.55 + Math.sin(stalkerWalkCycle) * 0.14,
+            Math.sin(stalkerWalkCycle * 0.8) * 0.25,
+            Math.cos(stalkerWalkCycle) * 0.18
+          );
+          headPivot.rotation.set(
+            -0.25 + Math.sin(stalkerWalkCycle * 1.6) * 0.2,
+            Math.cos(stalkerWalkCycle) * 0.45,
+            0.55
+          );
+          leftArm.shoulder.rotation.set(-1.55 + Math.sin(stalkerWalkCycle) * 0.65, 0.2, 0.45);
+          leftArm.elbow.rotation.set(-0.6, 0.3, 0.2);
+          rightArm.shoulder.rotation.set(-1.55 - Math.sin(stalkerWalkCycle) * 0.65, -0.2, -0.45);
+          rightArm.elbow.rotation.set(-0.6, -0.3, -0.2);
+
+          leftLeg.hip.rotation.set(Math.sin(stalkerWalkCycle) * 0.95, 0.1, 0.06);
+          leftLeg.knee.rotation.set(Math.max(0, -Math.cos(stalkerWalkCycle)) * 1.1, 0, 0);
+          rightLeg.hip.rotation.set(-Math.sin(stalkerWalkCycle) * 0.95, -0.1, -0.06);
+          rightLeg.knee.rotation.set(Math.max(0, Math.cos(stalkerWalkCycle)) * 1.1, 0, 0);
+        } else {
+          eyeGlowLight.intensity = 2.4;
+          if (returnCooldown > 0) {
+            returnCooldown -= dt;
+          }
+
+          if (seenNow) {
+            if (!wasSeenLastFrame) {
+              currentPoseIndex = (currentPoseIndex + 1 + Math.floor(Math.random() * 2)) % CREEPY_POSES.length;
+              applyCreepyPose(currentPoseIndex);
+            }
+            wasSeenLastFrame = true;
+          } else {
+            wasSeenLastFrame = false;
+            if (distToPlayer > 2.0 && returnCooldown <= 0.6) {
+              const dirX = dxToPlayer / distToPlayer;
+              const dirZ = dzToPlayer / distToPlayer;
+              const stalkerSpeed = returnCooldown > 0 ? 8.6 : 6.2;
+              const stepX = dirX * stalkerSpeed * dt;
+              const stepZ = dirZ * stalkerSpeed * dt;
+
+              const candidateX = stalkerRoot.position.x + stepX;
+              const candidateZ = stalkerRoot.position.z + stepZ;
+
+              if (!collidesAt(candidateX, stalkerRoot.position.z, 0.5)) {
+                stalkerRoot.position.x = candidateX;
+              }
+              if (!collidesAt(stalkerRoot.position.x, candidateZ, 0.5)) {
+                stalkerRoot.position.z = candidateZ;
+              }
+
+              stalkerRoot.rotation.y = Math.atan2(dirX, dirZ);
+
+              stalkerWalkCycle += dt * 11;
+              stalkerRoot.position.y = Math.abs(Math.sin(stalkerWalkCycle)) * 0.08;
+              torsoPivot.rotation.set(
+                0.22 + Math.sin(stalkerWalkCycle) * 0.08,
+                Math.cos(stalkerWalkCycle * 0.5) * 0.15,
+                -0.12 + Math.sin(stalkerWalkCycle) * 0.07
+              );
+              headPivot.rotation.set(
+                0.12 + Math.cos(stalkerWalkCycle * 1.3) * 0.1,
+                Math.sin(stalkerWalkCycle * 0.7) * 0.25,
+                0.38
+              );
+              leftArm.shoulder.rotation.set(-0.55 + Math.sin(stalkerWalkCycle) * 0.45, 0.1, 0.25);
+              leftArm.elbow.rotation.set(-0.85, 0.25, 0.15);
+              rightArm.shoulder.rotation.set(-0.45 - Math.sin(stalkerWalkCycle) * 0.45, -0.15, -0.35);
+              rightArm.elbow.rotation.set(-0.95, -0.25, -0.2);
+
+              leftLeg.hip.rotation.set(Math.sin(stalkerWalkCycle) * 0.65, 0.08, 0.05);
+              leftLeg.knee.rotation.set(Math.max(0, -Math.cos(stalkerWalkCycle)) * 0.7, 0, 0);
+              rightLeg.hip.rotation.set(-Math.sin(stalkerWalkCycle) * 0.65, -0.08, -0.05);
+              rightLeg.knee.rotation.set(Math.max(0, Math.cos(stalkerWalkCycle)) * 0.7, 0, 0);
+            }
+          }
+        }
 
         const distToDoor = camera.position.distanceTo(doorWorldPos);
         isNearDoor = distToDoor < 5.5;
         doorPrompt.style.display = isNearDoor ? 'flex' : 'none';
+      }
+
+      // Parpadeo dañado del letrero PARE (rojo) LLAME (amarillo) ESPERE (verde)
+      const glitchWave = Math.sin(elapsed * 17.3) * Math.cos(elapsed * 6.1);
+      const redOn = !(glitchWave > 0.78 && Math.sin(elapsed * 43) > 0);
+      const yellowOn = Math.sin(elapsed * 4.7 + 0.8) > -0.15 && !(Math.cos(elapsed * 29) > 0.85);
+      const greenOn = Math.cos(elapsed * 3.3 + 2.1) > 0.15 && !(Math.sin(elapsed * 37) > 0.88);
+      const comboKey = `${redOn ? 1 : 0}${yellowOn ? 1 : 0}${greenOn ? 1 : 0}`;
+      if (comboKey !== lastSignalCombo) {
+        lastSignalCombo = comboKey;
+        signalBoardMat.map.dispose();
+        signalBoardMat.map = createDamagedSignalTexture(redOn, yellowOn, greenOn);
+        signalBoardMat.needsUpdate = true;
+
+        if (redOn) {
+          signalLight.color.setHex(0xff2a2a);
+          signalLight.position.x = -1.25;
+          signalLight.intensity = 2.4;
+        } else if (yellowOn) {
+          signalLight.color.setHex(0xfacc15);
+          signalLight.position.x = 0.0;
+          signalLight.intensity = 2.0;
+        } else if (greenOn) {
+          signalLight.color.setHex(0x22c55e);
+          signalLight.position.x = 1.25;
+          signalLight.intensity = 1.8;
+        } else {
+          signalLight.intensity = 0.1;
+        }
       }
 
       const f1 = Math.sin(elapsed * 19) * Math.cos(elapsed * 7.3);
